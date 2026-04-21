@@ -12,17 +12,20 @@ import com.example.sdkcollectorlab.data.ExperimentResult
 import com.example.sdkcollectorlab.data.ExperimentSpec
 import com.example.sdkcollectorlab.data.ExportFormat
 import com.example.sdkcollectorlab.data.ExportRecord
+import com.example.sdkcollectorlab.data.ExportStatus
 import com.example.sdkcollectorlab.data.NetworkStatus
 import com.example.sdkcollectorlab.data.PermissionStatus
+import com.example.sdkcollectorlab.data.SdkInitState
 import com.example.sdkcollectorlab.data.SdkCollectorRepository
 import com.example.sdkcollectorlab.data.TriggerSpec
+import com.example.sdkcollectorlab.data.clearSelectedFields
 import com.example.sdkcollectorlab.data.addExtraParam
-import com.example.sdkcollectorlab.data.addWatchField
+import com.example.sdkcollectorlab.data.selectFields
 import com.example.sdkcollectorlab.data.removeExtraParam
-import com.example.sdkcollectorlab.data.removeWatchField
+import com.example.sdkcollectorlab.data.toggleSelectedField
+import com.example.sdkcollectorlab.data.toggleWatchFieldSelection
 import com.example.sdkcollectorlab.data.updateExtraParamKey
 import com.example.sdkcollectorlab.data.updateExtraParamValue
-import com.example.sdkcollectorlab.data.updateWatchField
 import com.example.sdkcollectorlab.logging.LogExporter
 import com.example.sdkcollectorlab.logging.TimelineLogger
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,15 +35,52 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+private val interactionExperimentFieldKeys = listOf(
+    "click.clickTs",
+    "click.hasTouchBeforeClick",
+    "click.touchToClickGapMs",
+    "causality.clickWithoutTouch",
+    "touch.lastDownTs",
+    "touch.lastUpTs",
+    "touch.downUpDurationMs",
+    "touch.pathPointCount",
+    "touch.pathLength",
+    "touch.velocitySummary",
+    "input.lastSourceType",
+    "input.sourceTypeSummary",
+    "input.keyEventCount",
+    "input.commitTextCount",
+    "input.pasteCount",
+    "input.setTextCount",
+    "input.batchInsertCount",
+    "input.textLengthDelta",
+    "input.fullReplaceWrite",
+    "input.clipboardRelatedWrite",
+    "causality.inputWithoutTouch",
+    "causality.touchFocusInputClickChainComplete",
+    "focus.focusChangeBeforeInput",
+    "input.inputAfterFocusGapMs",
+    "causality.sameCoordClickRate",
+    "causality.uiPathStabilitySummary",
+    "automation.accessibilityActionCount",
+    "automation.accessibilityFocusJumpCount",
+    "automation.accessibilityWriteCount",
+)
+
 data class MainUiState(
     val selectedPage: AppPage = AppPage.DASHBOARD,
     val experimentSpec: ExperimentSpec = ExperimentSpec(
-        experimentName = "Default Experiment",
-        trigger = TriggerSpec(actionType = ActionTypes.COLLECT_ALL),
+        experimentName = "默认测试",
+        trigger = TriggerSpec(actionType = ActionTypes.COLLECT_SELECTED_FIELDS),
         context = ContextSpec(inputMode = "manual"),
-        watchFields = listOf("sdkPayload.brand", "sdkPayload.model"),
+        selectedFieldKeys = listOf("device.brand", "device.model", "network.type", "clipboard.summary"),
+        watchFields = listOf("device.brand", "device.model", "network.type"),
     ),
+    val fieldSearchQuery: String = "",
+    val selectedCategoryId: String = "basic_info",
     val sdkInitialized: Boolean = false,
+    val sdkInitState: SdkInitState = SdkInitState.NOT_INITIALIZED,
+    val sdkInitStatusMessage: String? = null,
     val permissions: List<PermissionStatus> = emptyList(),
     val networkStatus: NetworkStatus = NetworkStatus(false, "Unknown"),
     val isAppInForeground: Boolean = true,
@@ -49,6 +89,8 @@ data class MainUiState(
     val timeline: List<com.example.sdkcollectorlab.data.TimelineEvent> = emptyList(),
     val presets: List<ExperimentPreset> = emptyList(),
     val lastExportRecord: ExportRecord? = null,
+    val exportStatus: ExportStatus = ExportStatus.IDLE,
+    val exportStatusMessage: String? = null,
     val latestMessage: String? = null,
 )
 
@@ -99,8 +141,15 @@ class MainViewModel(
             )
         },
     ) { (base, sdkInitialized, results), sidePart ->
+        val initState = when {
+            base.sdkInitState == SdkInitState.INITIALIZING -> SdkInitState.INITIALIZING
+            sdkInitialized -> SdkInitState.INITIALIZED
+            base.sdkInitState == SdkInitState.FAILED -> SdkInitState.FAILED
+            else -> SdkInitState.NOT_INITIALIZED
+        }
         base.copy(
             sdkInitialized = sdkInitialized,
+            sdkInitState = initState,
             results = results,
             timeline = sidePart.timeline,
             permissions = sidePart.permissions,
@@ -121,8 +170,28 @@ class MainViewModel(
         updateSpec { copy(experimentName = value) }
     }
 
-    fun updateActionType(value: String) {
-        updateSpec { copy(trigger = trigger.copy(actionType = value)) }
+    fun updateFieldSearchQuery(value: String) {
+        updateState(_formState.value.copy(fieldSearchQuery = value))
+    }
+
+    fun selectCategory(categoryId: String) {
+        updateState(_formState.value.copy(selectedCategoryId = categoryId))
+    }
+
+    fun toggleFieldSelection(key: String) {
+        updateSpec { toggleSelectedField(key).copy(trigger = trigger.copy(actionType = ActionTypes.COLLECT_SELECTED_FIELDS)) }
+    }
+
+    fun selectFields(keys: List<String>) {
+        updateSpec { selectFields(keys).copy(trigger = trigger.copy(actionType = ActionTypes.COLLECT_SELECTED_FIELDS)) }
+    }
+
+    fun clearSelectedFields() {
+        updateSpec { clearSelectedFields().copy(trigger = trigger.copy(actionType = ActionTypes.COLLECT_SELECTED_FIELDS)) }
+    }
+
+    fun toggleWatchField(key: String) {
+        updateSpec { toggleWatchFieldSelection(key) }
     }
 
     fun updateDelay(value: String) {
@@ -171,10 +240,6 @@ class MainViewModel(
         updateSpec { copy(context = context.copy(gyroscopeEnabled = value)) }
     }
 
-    fun addExtraParam() {
-        updateSpec { addExtraParam() }
-    }
-
     fun updateExtraParamKey(index: Int, value: String) {
         updateSpec { updateExtraParamKey(index, value) }
     }
@@ -187,16 +252,8 @@ class MainViewModel(
         updateSpec { removeExtraParam(index) }
     }
 
-    fun addWatchField() {
-        updateSpec { addWatchField() }
-    }
-
-    fun updateWatchField(index: Int, value: String) {
-        updateSpec { updateWatchField(index, value) }
-    }
-
-    fun removeWatchField(index: Int) {
-        updateSpec { removeWatchField(index) }
+    fun addExtraParam() {
+        updateSpec { addExtraParam() }
     }
 
     fun savePreset() {
@@ -204,7 +261,7 @@ class MainViewModel(
         updateState(
             _formState.value.copy(
                 presets = presets,
-                latestMessage = "Preset saved: ${_formState.value.experimentSpec.experimentName.ifBlank { "(unnamed)" }}",
+                latestMessage = "模板已保存：${_formState.value.experimentSpec.experimentName.ifBlank { "未命名测试" }}",
             ),
         )
     }
@@ -213,19 +270,64 @@ class MainViewModel(
         updateState(
             _formState.value.copy(
                 experimentSpec = preset.spec,
-                latestMessage = "Preset loaded: ${preset.name}",
+                latestMessage = "模板已加载：${preset.name}",
             ),
         )
     }
 
+    fun initializeSdk() {
+        executeWithActionType(ActionTypes.INITIALIZE)
+    }
+
     fun execute() {
-        val spec = _formState.value.experimentSpec.copy(
-            trigger = _formState.value.experimentSpec.trigger.normalized(),
+        executeWithActionType(ActionTypes.COLLECT_SELECTED_FIELDS)
+    }
+
+    fun executeInteractionExperiment(sceneTags: List<String>) {
+        val baseSpec = _formState.value.experimentSpec
+        val mergedWatchFields = (baseSpec.watchFields + interactionExperimentFieldKeys).distinct()
+        val interactionSpec = baseSpec.copy(
+            context = baseSpec.context.copy(scene = sceneTags.joinToString(",")),
+            trigger = baseSpec.trigger.normalized().copy(actionType = ActionTypes.COLLECT_SELECTED_FIELDS),
+            selectedFieldKeys = (baseSpec.selectedFieldKeys + interactionExperimentFieldKeys).distinct(),
+            watchFields = mergedWatchFields,
+            recordAsFormalResult = true,
         )
+        executeSpec(interactionSpec)
+    }
+
+    private fun executeWithActionType(actionType: String) {
+        val spec = _formState.value.experimentSpec.copy(
+            trigger = _formState.value.experimentSpec.trigger.normalized().copy(actionType = actionType),
+            recordAsFormalResult = false,
+        )
+        executeSpec(spec)
+    }
+
+    private fun executeSpec(spec: ExperimentSpec) {
+        if (spec.trigger.actionType == ActionTypes.COLLECT_SELECTED_FIELDS && spec.selectedFieldKeys.isEmpty()) {
+            updateState(
+                _formState.value.copy(
+                    latestMessage = "请先勾选至少一个字段，再执行测试。",
+                ),
+            )
+            return
+        }
+        val sdkInitialized = repository.sdkInitialized.value
+        if (!sdkInitialized && spec.trigger.actionType != ActionTypes.INITIALIZE) {
+            updateState(
+                _formState.value.copy(
+                    latestMessage = "基础环境尚未就绪，请稍等或重试后再执行测试。",
+                ),
+            )
+            return
+        }
         updateState(
             _formState.value.copy(
                 isRunning = true,
-                latestMessage = "Running ${spec.experimentName}/${spec.trigger.actionType}...",
+                sdkInitState = if (spec.trigger.actionType == ActionTypes.INITIALIZE) SdkInitState.INITIALIZING else _formState.value.sdkInitState,
+                sdkInitStatusMessage = if (spec.trigger.actionType == ActionTypes.INITIALIZE) "基础环境准备中" else _formState.value.sdkInitStatusMessage,
+                latestMessage = "正在执行 ${spec.experimentName.ifBlank { "未命名测试" }}...",
             ),
         )
         viewModelScope.launch {
@@ -234,19 +336,44 @@ class MainViewModel(
             updateState(
                 _formState.value.copy(
                     isRunning = false,
+                    sdkInitState = latest?.let {
+                        when {
+                            it.actionType == ActionTypes.INITIALIZE && it.success -> SdkInitState.INITIALIZED
+                            it.actionType == ActionTypes.INITIALIZE && !it.success -> SdkInitState.FAILED
+                            else -> _formState.value.sdkInitState
+                        }
+                    } ?: _formState.value.sdkInitState,
+                    sdkInitStatusMessage = latest?.let {
+                        when {
+                            it.actionType == ActionTypes.INITIALIZE && it.success -> "基础环境已就绪"
+                            it.actionType == ActionTypes.INITIALIZE && !it.success -> it.resultMessage
+                            else -> _formState.value.sdkInitStatusMessage
+                        }
+                    } ?: _formState.value.sdkInitStatusMessage,
                     latestMessage = latest?.let {
                         if (it.success) {
-                            "${it.experimentName} finished: ${it.durationMs}ms"
+                            if (it.actionType == ActionTypes.INITIALIZE) {
+                                "基础环境准备完成。${it.resultMessage}"
+                            } else {
+                                "${it.experimentName.ifBlank { "未命名测试" }} 已完成：${it.durationMs}ms"
+                            }
                         } else {
-                            "${it.experimentName} failed: ${it.resultMessage}"
+                            "${it.experimentName.ifBlank { "未命名测试" }} 失败：${it.resultMessage}"
                         }
-                    } ?: "No execution result.",
+                    } ?: "没有返回结果。",
                 ),
             )
         }
     }
 
     fun export(format: ExportFormat) {
+        updateState(
+            _formState.value.copy(
+                exportStatus = ExportStatus.EXPORTING,
+                exportStatusMessage = "导出中：正在生成 ${format.name} 文件...",
+                latestMessage = "导出中：正在生成 ${format.name} 文件...",
+            ),
+        )
         viewModelScope.launch {
             val snapshot = uiState.value
             val result = logExporter.export(format, snapshot.results, snapshot.timeline)
@@ -260,7 +387,9 @@ class MainViewModel(
                     updateState(
                         _formState.value.copy(
                             lastExportRecord = exportRecord,
-                            latestMessage = "Export success: ${exportRecord.fileName} @ ${exportRecord.filePath}",
+                            exportStatus = ExportStatus.SUCCESS,
+                            exportStatusMessage = "导出成功：${exportRecord.fileName}",
+                            latestMessage = "导出成功：${exportRecord.fileName} @ ${exportRecord.filePath}",
                         ),
                     )
                 },
@@ -272,7 +401,9 @@ class MainViewModel(
                     )
                     updateState(
                         _formState.value.copy(
-                            latestMessage = "Export failed: ${throwable.message}",
+                            exportStatus = ExportStatus.FAILURE,
+                            exportStatusMessage = "导出失败：${throwable.message}",
+                            latestMessage = "导出失败：${throwable.message}",
                         ),
                     )
                 },

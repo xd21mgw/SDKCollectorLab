@@ -90,11 +90,19 @@ class FakeSdkCollector(
             collectNetworkInfo(),
             collectRiskInfo(),
         )
+        val entries = sections.flatMap { section ->
+            section.data.map { Triple(section.action, it.key, it.value) }
+        }
+        val prefixed = entries.associate { (action, key, value) ->
+            "$action.$key" to value
+        }
+        val uniqueLeafAliases = entries
+            .groupBy { it.second }
+            .filterValues { it.size == 1 }
+            .mapValues { (_, values) -> values.first().third }
         return SdkCallResult(
             action = "collectAll",
-            data = sections
-                .flatMap { section -> section.data.map { "${section.action}.${it.key}" to it.value } }
-                .toMap(),
+            data = prefixed + uniqueLeafAliases,
         )
     }
 

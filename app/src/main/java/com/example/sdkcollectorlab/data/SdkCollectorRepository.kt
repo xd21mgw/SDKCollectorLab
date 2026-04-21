@@ -12,6 +12,8 @@ import java.util.UUID
 
 class SdkCollectorRepository(
     private val sdkCollector: SdkCollector,
+    private val fieldCollector: FieldCollector,
+    private val edgeRiskScorer: EdgeRiskScorer,
     private val logger: TimelineLogger,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val traceIdProvider: () -> String = { UUID.randomUUID().toString() },
@@ -23,10 +25,6 @@ class SdkCollectorRepository(
 
     suspend fun execute(spec: ExperimentSpec): List<ExperimentResult> {
         val trigger = spec.trigger.normalized()
-        logger.log(
-            category = "scheduler",
-            message = "Schedule ${spec.experimentName}/${trigger.actionType}: delay=${trigger.delaySeconds}s repeat=${trigger.repeatCount} interval=${trigger.intervalSeconds}s",
-        )
         val scheduledAt = nowMillis()
         return buildList {
             repeat(trigger.repeatCount) { index ->
@@ -34,11 +32,6 @@ class SdkCollectorRepository(
                 val triggerAt = scheduledAt +
                     trigger.delaySeconds * 1_000L +
                     index * trigger.intervalSeconds * 1_000L
-                logger.log(
-                    category = "call",
-                    traceId = traceId,
-                    message = "Scheduled ${spec.experimentName}/${trigger.actionType} #${index + 1}",
-                )
 
                 val waitMillis = (triggerAt - nowMillis()).coerceAtLeast(0)
                 if (waitMillis > 0) {
@@ -46,14 +39,10 @@ class SdkCollectorRepository(
                 }
 
                 val actualStart = nowMillis()
-                logger.log(
-                    category = "call",
-                    traceId = traceId,
-                    message = "Started ${spec.experimentName}/${trigger.actionType} #${index + 1}",
-                )
 
                 val result = runCatching {
-                    val sdkResult = performAction(trigger.actionType)
+                    val (sdkResult, fieldResults, summaryMessage, debugTrace) = performAction(trigger.actionType, spec)
+                    val edgeRisk = if (fieldResults.isNotEmpty()) edgeRiskScorer.score(fieldResults) else null
                     val end = nowMillis()
                     buildExperimentResult(
                         traceId = traceId,
@@ -62,8 +51,11 @@ class SdkCollectorRepository(
                         startTime = actualStart,
                         endTime = end,
                         success = true,
-                        resultMessage = "Collected ${sdkResult.data.size} fields",
+                        resultMessage = summaryMessage,
                         sdkCallResult = sdkResult,
+                        fieldResults = fieldResults,
+                        edgeRisk = edgeRisk,
+                        debugTrace = debugTrace,
                     )
                 }.getOrElse { throwable ->
                     val end = nowMillis()
@@ -76,34 +68,76 @@ class SdkCollectorRepository(
                         success = false,
                         resultMessage = throwable.message ?: "Execution failed",
                         sdkCallResult = null,
+                        fieldResults = emptyList(),
                         exceptionStack = throwable.stackTraceToStringSafe(),
                     )
                 }
 
-                _results.value = listOf(result) + _results.value
-                logger.log(
-                    category = "call",
-                    traceId = traceId,
-                    level = if (result.success) LogLevel.INFO else LogLevel.ERROR,
-                    message = "Finished ${spec.experimentName}/${trigger.actionType} in ${result.durationMs}ms",
-                )
+                if (spec.recordAsFormalResult) {
+                    _results.value = listOf(result) + _results.value
+                    logger.log(
+                        category = "call",
+                        traceId = traceId,
+                        level = if (result.success) LogLevel.INFO else LogLevel.ERROR,
+                        message = "Finished ${spec.experimentName}/${trigger.actionType} in ${result.durationMs}ms",
+                    )
+                }
                 add(result)
             }
         }
     }
 
-    private suspend fun performAction(actionType: String): SdkCallResult {
+    private suspend fun performAction(
+        actionType: String,
+        spec: ExperimentSpec,
+    ): Quadruple<SdkCallResult?, List<FieldResult>, String, InteractionDebugTrace?> {
         return when (actionType) {
-            ActionTypes.INITIALIZE -> sdkCollector.initialize()
-            ActionTypes.COLLECT_BASIC_INFO -> sdkCollector.collectBasicInfo()
-            ActionTypes.COLLECT_DEVICE_INFO -> sdkCollector.collectDeviceInfo()
-            ActionTypes.COLLECT_NETWORK_INFO -> sdkCollector.collectNetworkInfo()
-            ActionTypes.COLLECT_RISK_INFO -> sdkCollector.collectRiskInfo()
-            ActionTypes.COLLECT_ALL -> sdkCollector.collectAll()
+            ActionTypes.INITIALIZE -> {
+                val result = sdkCollector.initialize()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
+            ActionTypes.COLLECT_SELECTED_FIELDS -> {
+                val fieldCollection = fieldCollector.collect(spec)
+                Quadruple(null, fieldCollection.fieldResults, fieldCollection.summaryMessage, fieldCollection.debugTrace)
+            }
+
+            ActionTypes.COLLECT_BASIC_INFO -> {
+                val result = sdkCollector.collectBasicInfo()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
+            ActionTypes.COLLECT_DEVICE_INFO -> {
+                val result = sdkCollector.collectDeviceInfo()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
+            ActionTypes.COLLECT_NETWORK_INFO -> {
+                val result = sdkCollector.collectNetworkInfo()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
+            ActionTypes.COLLECT_RISK_INFO -> {
+                val result = sdkCollector.collectRiskInfo()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
+            ActionTypes.COLLECT_ALL -> {
+                val result = sdkCollector.collectAll()
+                Quadruple(result, emptyList(), "Collected ${result.data.size} fields", null)
+            }
+
             else -> error("Unsupported actionType: $actionType")
         }
     }
 }
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
 
 private fun Throwable.stackTraceToStringSafe(): String {
     val writer = StringWriter()

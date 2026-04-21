@@ -25,9 +25,9 @@ class LogExporter(private val context: Context) {
         results: List<ExperimentResult>,
         timeline: List<TimelineEvent>,
     ): Result<ExportRecord> = runCatching {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         if (!dir.exists()) {
-            dir.mkdirs()
+            check(dir.mkdirs() || dir.exists()) { "无法创建导出目录: ${dir.absolutePath}" }
         }
         val timestamp = fileTimeFormat.format(Date())
         val file = File(
@@ -39,6 +39,7 @@ class LogExporter(private val context: Context) {
             ExportFormat.TXT -> buildTxt(results, timeline)
         }
         file.writeText(content)
+        check(file.exists()) { "导出文件未成功写入: ${file.absolutePath}" }
         ExportRecord(
             exportedAtMillis = System.currentTimeMillis(),
             fileName = file.name,

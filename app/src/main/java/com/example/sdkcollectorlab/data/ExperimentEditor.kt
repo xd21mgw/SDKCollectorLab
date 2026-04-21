@@ -1,5 +1,30 @@
 package com.example.sdkcollectorlab.data
 
+fun ExperimentSpec.toggleSelectedField(key: String): ExperimentSpec {
+    val selected = if (selectedFieldKeys.contains(key)) {
+        selectedFieldKeys - key
+    } else {
+        selectedFieldKeys + key
+    }
+    return copy(
+        selectedFieldKeys = selected,
+        watchFields = watchFields.filter { it in selected || it != key },
+    )
+}
+
+fun ExperimentSpec.selectFields(keys: List<String>): ExperimentSpec = copy(
+    selectedFieldKeys = (selectedFieldKeys + keys).distinct(),
+)
+
+fun ExperimentSpec.clearSelectedFields(): ExperimentSpec = copy(
+    selectedFieldKeys = emptyList(),
+    watchFields = emptyList(),
+)
+
+fun ExperimentSpec.toggleWatchFieldSelection(key: String): ExperimentSpec = copy(
+    watchFields = if (watchFields.contains(key)) watchFields - key else watchFields + key,
+)
+
 fun ExperimentSpec.addExtraParam(): ExperimentSpec = copy(
     extras = extras + KeyValueParam(),
 )

@@ -1,6 +1,8 @@
 package com.example.sdkcollectorlab.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,10 +22,18 @@ import com.example.sdkcollectorlab.ui.UiFormatters
 @Composable
 fun TimelineScreen(timeline: List<TimelineEvent>) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("事件日志", style = MaterialTheme.typography.titleLarge)
+                Text("按时间顺序查看调度、执行与导出事件", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (timeline.isEmpty()) {
             item {
                 Text("暂无事件。执行一次 SDK 调用后会在这里显示时间线。")
@@ -32,8 +42,9 @@ fun TimelineScreen(timeline: List<TimelineEvent>) {
             items(timeline, key = { "${it.timestampMillis}-${it.message}" }) { event ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = MaterialTheme.shapes.medium,
                 ) {
-                    androidx.compose.foundation.layout.Column(
+                    Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {

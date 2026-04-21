@@ -1,9 +1,14 @@
 package com.example.sdkcollectorlab.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,31 +18,48 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.sdkcollectorlab.data.ActionTypes
 import com.example.sdkcollectorlab.data.ExperimentPreset
-import com.example.sdkcollectorlab.data.ExportFormat
+import com.example.sdkcollectorlab.data.FieldCatalog
+import com.example.sdkcollectorlab.data.FieldDescriptor
 import com.example.sdkcollectorlab.ui.UiFormatters
 import com.example.sdkcollectorlab.viewmodel.MainUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     state: MainUiState,
     onExperimentNameChange: (String) -> Unit,
-    onActionTypeChange: (String) -> Unit,
+    onFieldSearchChange: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onToggleFieldSelection: (String) -> Unit,
+    onSelectCategoryFields: (List<String>) -> Unit,
+    onClearSelectedFields: () -> Unit,
+    onToggleWatchField: (String) -> Unit,
     onDelayChange: (String) -> Unit,
     onRepeatChange: (String) -> Unit,
     onIntervalChange: (String) -> Unit,
@@ -52,232 +74,362 @@ fun DashboardScreen(
     onUpdateExtraKey: (Int, String) -> Unit,
     onUpdateExtraValue: (Int, String) -> Unit,
     onRemoveExtra: (Int) -> Unit,
-    onAddWatchField: () -> Unit,
-    onUpdateWatchField: (Int, String) -> Unit,
-    onRemoveWatchField: (Int) -> Unit,
     onSavePreset: () -> Unit,
     onLoadPreset: (ExperimentPreset) -> Unit,
-    onExecute: () -> Unit,
-    onExport: (ExportFormat) -> Unit,
+    onUiClick: (String) -> Unit,
+    onUiFocusChange: (String, Boolean) -> Unit,
+    onUiTextChange: (String, String, String) -> Unit,
 ) {
     val spec = state.experimentSpec
+    val selectedCategory = state.selectedCategoryId
+    val searchQuery = state.fieldSearchQuery
+    val filteredFields = remember(searchQuery, selectedCategory, state.permissions, state.isAppInForeground) {
+        FieldCatalog.search(
+            query = searchQuery,
+            categoryId = if (searchQuery.isBlank()) selectedCategory else null,
+        )
+    }
+    val selectedFields = spec.selectedFieldKeys.mapNotNull(FieldCatalog::descriptor)
+    val showAdvanced = rememberSaveable { mutableStateOf(false) }
+    val showTemplates = rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            StatusCard(
-                sdkInitialized = state.sdkInitialized,
-                network = if (state.networkStatus.connected) {
-                    "${state.networkStatus.transport} / Connected"
-                } else {
-                    "${state.networkStatus.transport} / Offline"
-                },
-                appState = if (state.isAppInForeground) "Foreground" else "Background",
-                latestMessage = state.latestMessage,
-            )
+            ToolCard {
+                Text("测试配置", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "这里只保留字段搜索、字段选择、实验模板和附加条件配置。真正的测试提交、日志生成和原始上报查看都在“交互实验”和“测试结果”页完成。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = spec.experimentName,
+                    onValueChange = {
+                        onUiTextChange("experimentName", spec.experimentName, it)
+                        onExperimentNameChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("experimentName", it.isFocused) },
+                    label = { Text("实验名称（可选）") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        onUiTextChange("fieldSearch", searchQuery, it)
+                        onFieldSearchChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("fieldSearch", it.isFocused) },
+                    label = { Text("字段搜索") },
+                    supportingText = { Text("可搜中文、原始 key、归一化 key 或关键词，如：锁屏 / 指纹 / adb / buildFingerprint") },
+                    singleLine = true,
+                )
+            }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            SectionTitle("能力分类", "先按分类浏览，也可以直接搜索字段")
+        }
+        item {
+            ToolCard {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("实验配置", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = spec.experimentName,
-                        onValueChange = onExperimentNameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("experimentName") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = spec.trigger.actionType,
-                        onValueChange = onActionTypeChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("actionType") },
-                        supportingText = { Text("Common: ${ActionTypes.supported.joinToString()}") },
-                        singleLine = true,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = spec.trigger.delaySeconds.toString(),
-                            onValueChange = onDelayChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("delaySeconds") },
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = spec.trigger.repeatCount.toString(),
-                            onValueChange = onRepeatChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("repeatCount") },
-                            singleLine = true,
+                    FieldCatalog.categories.forEach { category ->
+                        FilterChip(
+                            selected = selectedCategory == category.id,
+                            onClick = {
+                                onUiClick("category:${category.id}")
+                                onSelectCategory(category.id)
+                            },
+                            label = { Text(category.title) },
                         )
                     }
-                    OutlinedTextField(
-                        value = spec.trigger.intervalSeconds.toString(),
-                        onValueChange = onIntervalChange,
+                }
+                if (searchQuery.isBlank()) {
+                    val keys = FieldCatalog.fieldsForCategory(selectedCategory).map { it.key }
+                    OutlinedButton(
+                        onClick = {
+                            onUiClick("selectCategoryFields:$selectedCategory")
+                            onSelectCategoryFields(keys)
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("intervalSeconds") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = spec.context.inputText,
-                        onValueChange = onInputTextChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("inputText") },
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = spec.context.inputMode,
-                            onValueChange = onInputModeChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("inputMode") },
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = spec.context.source,
-                            onValueChange = onSourceChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("source") },
-                            singleLine = true,
-                        )
-                    }
-                    OutlinedTextField(
-                        value = spec.context.scene,
-                        onValueChange = onSceneChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("scene") },
-                        singleLine = true,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = spec.context.clickX,
-                            onValueChange = onClickXChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("clickX") },
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = spec.context.clickY,
-                            onValueChange = onClickYChange,
-                            modifier = Modifier.weight(1f),
-                            label = { Text("clickY") },
-                            singleLine = true,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = spec.context.gyroscopeEnabled,
-                            onCheckedChange = onGyroscopeToggle,
-                        )
-                        Text("gyroscopeEnabled")
+                    ) {
+                        Text("勾选当前分类全部字段")
                     }
                 }
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            SectionTitle("已选字段", "长按或点按钮可移除，也可以直接设为重点字段")
+        }
+        item {
+            ToolCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text("已选 ${selectedFields.size} 个字段", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(
+                        onClick = {
+                            onUiClick("clearSelectedFields")
+                            onClearSelectedFields()
+                        },
+                        enabled = selectedFields.isNotEmpty(),
+                    ) { Text("一键清空") }
+                }
+                if (selectedFields.isEmpty()) {
+                    HintBox("先从下方可选字段中勾选需要观察的字段。")
+                } else {
+                    selectedFields.forEach { descriptor ->
+                        SelectedFieldRow(
+                            descriptor = descriptor,
+                            watched = descriptor.key in spec.watchFields,
+                            onToggleWatchField = {
+                                onUiClick("watch:${descriptor.key}")
+                                onToggleWatchField(descriptor.key)
+                            },
+                            onRemove = {
+                                onUiClick("remove:${descriptor.key}")
+                                onToggleFieldSelection(descriptor.key)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            SectionTitle("可选字段", "默认按分类浏览；输入搜索词时会跨分类搜索")
+        }
+        items(filteredFields, key = { it.key }) { descriptor ->
+            FieldRow(
+                descriptor = descriptor,
+                selected = descriptor.key in spec.selectedFieldKeys,
+                watched = descriptor.key in spec.watchFields,
+                availability = availabilityLabel(descriptor, state),
+                onToggleSelected = {
+                    onUiClick("field:${descriptor.key}")
+                    onToggleFieldSelection(descriptor.key)
+                },
+                onToggleWatch = {
+                    onUiClick("watch:${descriptor.key}")
+                    onToggleWatchField(descriptor.key)
+                },
+            )
+        }
+        item {
+            ToolCard {
+                ExpandableHeader(
+                    title = "附加条件（高级）",
+                    subtitle = "延迟、重复、输入上下文和动态附加条件都收在这里",
+                    expanded = showAdvanced.value,
+                    onToggle = { showAdvanced.value = !showAdvanced.value },
+                )
+                if (showAdvanced.value) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                    value = spec.trigger.delaySeconds.toString(),
+                    onValueChange = {
+                        onUiTextChange("delaySeconds", spec.trigger.delaySeconds.toString(), it)
+                        onDelayChange(it)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                        label = { Text("延迟执行（秒）") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.trigger.repeatCount.toString(),
+                    onValueChange = {
+                        onUiTextChange("repeatCount", spec.trigger.repeatCount.toString(), it)
+                        onRepeatChange(it)
+                    },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("重复次数") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.trigger.intervalSeconds.toString(),
+                    onValueChange = {
+                        onUiTextChange("intervalSeconds", spec.trigger.intervalSeconds.toString(), it)
+                        onIntervalChange(it)
+                    },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("重复间隔（秒）") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.context.inputText,
+                    onValueChange = {
+                        onUiTextChange("inputText", spec.context.inputText, it)
+                        onInputTextChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("inputText", it.isFocused) },
+                    label = { Text("输入文本") },
+                )
+                OutlinedTextField(
+                    value = spec.context.inputMode,
+                    onValueChange = {
+                        onUiTextChange("inputMode", spec.context.inputMode, it)
+                        onInputModeChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("inputMode", it.isFocused) },
+                    label = { Text("输入方式") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.context.source,
+                    onValueChange = {
+                        onUiTextChange("source", spec.context.source, it)
+                        onSourceChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("source", it.isFocused) },
+                    label = { Text("来源") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.context.scene,
+                    onValueChange = {
+                        onUiTextChange("scene", spec.context.scene, it)
+                        onSceneChange(it)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onUiFocusChange("scene", it.isFocused) },
+                    label = { Text("场景") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.context.clickX,
+                    onValueChange = {
+                        onUiTextChange("clickX", spec.context.clickX, it)
+                        onClickXChange(it)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                        label = { Text("点击位置 X") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                    value = spec.context.clickY,
+                    onValueChange = {
+                        onUiTextChange("clickY", spec.context.clickY, it)
+                        onClickYChange(it)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                        label = { Text("点击位置 Y") },
+                        singleLine = true,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Extra Params", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = onAddExtraParam) { Text("新增参数") }
+                        Text("陀螺仪状态", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = spec.context.gyroscopeEnabled,
+                            onCheckedChange = onGyroscopeToggle,
+                        )
+                    }
+                    Text("附加条件", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = {
+                        onUiClick("addExtra")
+                        onAddExtraParam()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("新增附加条件")
                     }
                     if (spec.extras.isEmpty()) {
-                        Text("暂无 extra params")
+                        HintBox("当前没有附加条件。只有在确实需要额外上下文时再添加。")
                     }
                     spec.extras.forEachIndexed { index, param ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(12.dp),
+                        ) {
                             OutlinedTextField(
                                 value = param.key,
-                                onValueChange = { onUpdateExtraKey(index, it) },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("key") },
+                                onValueChange = {
+                                    onUiTextChange("extraKey:$index", param.key, it)
+                                    onUpdateExtraKey(index, it)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("条件名") },
                                 singleLine = true,
                             )
                             OutlinedTextField(
                                 value = param.value,
-                                onValueChange = { onUpdateExtraValue(index, it) },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("value") },
+                                onValueChange = {
+                                    onUiTextChange("extraValue:$index", param.value, it)
+                                    onUpdateExtraValue(index, it)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("条件值") },
                                 singleLine = true,
                             )
-                            Button(onClick = { onRemoveExtra(index) }) { Text("删") }
+                            OutlinedButton(onClick = {
+                                onUiClick("removeExtra:$index")
+                                onRemoveExtra(index)
+                            }) { Text("删除") }
                         }
                     }
                 }
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Watch Fields", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = onAddWatchField) { Text("新增字段") }
+            ToolCard {
+                ExpandableHeader(
+                    title = "实验模板",
+                    subtitle = "保存当前字段选择与执行参数，方便以后直接复用",
+                    expanded = showTemplates.value,
+                    onToggle = { showTemplates.value = !showTemplates.value },
+                )
+                if (showTemplates.value) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = {
+                        onUiClick("savePreset")
+                        onSavePreset()
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("保存为实验模板")
                     }
-                    if (spec.watchFields.isEmpty()) {
-                        Text("暂无重点观察字段，例如：sdkPayload.brand 或 extras.channel")
-                    }
-                    spec.watchFields.forEachIndexed { index, field ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = field,
-                                onValueChange = { onUpdateWatchField(index, it) },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("field path") },
-                                singleLine = true,
-                            )
-                            Button(onClick = { onRemoveWatchField(index) }) { Text("删") }
+                    if (state.presets.isEmpty()) {
+                        HintBox("暂无模板。你可以先选好字段，再保存。")
+                    } else {
+                        state.presets.forEach { preset ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth(0.72f)) {
+                                    Text(preset.name, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${preset.spec.selectedFieldKeys.size} 个字段 • ${UiFormatters.formatMillis(preset.savedAtMillis)}",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(onClick = {
+                                    onUiClick("loadPreset:${preset.id}")
+                                    onLoadPreset(preset)
+                                }) { Text("加载") }
+                            }
                         }
-                    }
-                }
-            }
-        }
-        item {
-            ActionPanel(
-                isRunning = state.isRunning,
-                presets = state.presets,
-                lastExportRecord = state.lastExportRecord?.let(UiFormatters::formatExportRecord),
-                onSavePreset = onSavePreset,
-                onLoadPreset = onLoadPreset,
-                onExecute = onExecute,
-                onExport = onExport,
-            )
-        }
-        item { PermissionCard(state.permissions) }
-        if (state.results.isNotEmpty()) {
-            item {
-                Text("最近实验结果", style = MaterialTheme.typography.titleMedium)
-            }
-            itemsIndexed(state.results.take(5), key = { _, result -> result.traceId }) { _, result ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "${result.experimentName} • ${result.actionType} • ${if (result.success) "SUCCESS" else "FAIL"}",
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text("traceId: ${result.traceId}")
-                        Text("duration: ${result.durationMs} ms")
-                        Text("watched: ${result.watchedFieldResults.joinToString { "${it.fieldName}=${it.value}" }}")
                     }
                 }
             }
@@ -286,140 +438,195 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun StatusCard(
-    sdkInitialized: Boolean,
-    network: String,
-    appState: String,
-    latestMessage: String?,
+private fun SelectedFieldRow(
+    descriptor: FieldDescriptor,
+    watched: Boolean,
+    onToggleWatchField: () -> Unit,
+    onRemove: () -> Unit,
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("SDK Collector Lab", style = MaterialTheme.typography.headlineSmall)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusChip("SDK", if (sdkInitialized) "Initialized" else "Not Ready")
-                StatusChip("Network", network)
-                StatusChip("App", appState)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(0.68f)) {
+            Text(descriptor.displayName, fontWeight = FontWeight.Medium)
+            Text(
+                "原始 key: ${descriptor.rawKey}",
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "归一化: ${descriptor.normalizedKey}",
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            OutlinedButton(onClick = onToggleWatchField) {
+                Text(if (watched) "取消重点" else "设为重点")
             }
-            if (!latestMessage.isNullOrBlank()) {
-                Text("状态: $latestMessage", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onRemove) { Text("移除") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FieldRow(
+    descriptor: FieldDescriptor,
+    selected: Boolean,
+    watched: Boolean,
+    availability: String,
+    onToggleSelected: () -> Unit,
+    onToggleWatch: () -> Unit,
+) {
+    ToolCard(
+        modifier = Modifier.clickable { onToggleSelected() },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth(0.8f)) {
+                Text(descriptor.displayName, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "原始 key: ${descriptor.rawKey}",
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "归一化: ${descriptor.normalizedKey}",
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(descriptor.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MetaChip("类型", descriptor.valueType)
+                    MetaChip("采集", descriptor.collectionMode)
+                    MetaChip("当前", availability)
+                    MetaChip("条件", descriptor.conditionSummary)
+                    if (descriptor.requiresForeground) MetaChip("条件", "需要前台")
+                    if (descriptor.requiredPermission != null) MetaChip("权限", descriptor.requiredPermission.substringAfterLast('.'))
+                    if (!descriptor.implemented) MetaChip("支持", "未实现")
+                    descriptor.minSdk?.let { MetaChip("系统", "Android $it+") }
+                }
+            }
+            Checkbox(checked = selected, onCheckedChange = { onToggleSelected() })
+        }
+        if (selected) {
+            OutlinedButton(onClick = onToggleWatch) {
+                Text(if (watched) "取消重点字段" else "加入重点字段")
             }
         }
+    }
+}
+
+@Composable
+private fun ExpandableHeader(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(if (expanded) "收起" else "展开", color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun ToolCard(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun HintBox(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+    ) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun StatusChip(label: String, value: String) {
-    Box(
-        modifier = Modifier
-            .background(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        Text("$label: $value", style = MaterialTheme.typography.bodySmall)
-    }
+    AssistChip(
+        onClick = {},
+        enabled = false,
+        label = { Text("$label: $value") },
+        colors = AssistChipDefaults.assistChipColors(
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledLabelColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
 }
 
 @Composable
-private fun ActionPanel(
-    isRunning: Boolean,
-    presets: List<ExperimentPreset>,
-    lastExportRecord: String?,
-    onSavePreset: () -> Unit,
-    onLoadPreset: (ExperimentPreset) -> Unit,
-    onExecute: () -> Unit,
-    onExport: (ExportFormat) -> Unit,
-) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("执行与导出", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onExecute,
-                    enabled = !isRunning,
-                    modifier = Modifier.weight(1f),
-                ) { Text("执行实验") }
-                Button(
-                    onClick = onSavePreset,
-                    enabled = !isRunning,
-                    modifier = Modifier.weight(1f),
-                ) { Text("保存 Preset") }
-            }
-            if (presets.isNotEmpty()) {
-                Text("最近 Presets", style = MaterialTheme.typography.titleMedium)
-                presets.forEach { preset ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(preset.name, modifier = Modifier.weight(1f))
-                        Button(onClick = { onLoadPreset(preset) }) { Text("加载") }
-                    }
-                }
-            }
-            Text("导出结果", style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = { onExport(ExportFormat.JSON) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("导出 JSON") }
-                Button(
-                    onClick = { onExport(ExportFormat.TXT) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("导出 TXT") }
-            }
-            if (lastExportRecord != null) {
-                Text("最近一次导出", style = MaterialTheme.typography.titleMedium)
-                Text(lastExportRecord)
-            }
-        }
-    }
+private fun MetaChip(label: String, value: String) {
+    AssistChip(
+        onClick = {},
+        enabled = false,
+        label = { Text("$label: $value") },
+        colors = AssistChipDefaults.assistChipColors(
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledLabelColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
 }
 
-@Composable
-private fun PermissionCard(permissions: List<com.example.sdkcollectorlab.data.PermissionStatus>) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("当前权限状态", style = MaterialTheme.typography.titleMedium)
-            permissions.forEach { permission ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(permission.permission.substringAfterLast('.'))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .background(
-                                    if (permission.granted) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                                    RoundedCornerShape(999.dp),
-                                ),
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Text(if (permission.granted) "Granted" else "Denied")
-                    }
-                }
-            }
-        }
+private fun availabilityLabel(descriptor: FieldDescriptor, state: MainUiState): String {
+    if (!descriptor.implemented) return "未实现"
+    if (descriptor.minSdk != null && Build.VERSION.SDK_INT < descriptor.minSdk) return "系统版本不足"
+    if (descriptor.requiredPermission != null) {
+        val granted = state.permissions.any { it.permission == descriptor.requiredPermission && it.granted }
+        if (!granted) return "需要权限"
     }
+    if (descriptor.requiresForeground && !state.isAppInForeground) return "需要前台"
+    return "可用"
 }
